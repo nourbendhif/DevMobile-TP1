@@ -12,16 +12,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -50,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,6 +71,7 @@ fun PatientsScreen(
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     // Exercice 1 : id du patient en cours de modification (null = aucune modification)
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -76,7 +83,7 @@ fun PatientsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Patients") },
+                title = { Text("Cabinet médical") },
                 actions = {
                     IconButton(onClick = { viewModel.loadPatients() }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
@@ -96,8 +103,55 @@ fun PatientsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val patients = (uiState as? PatientsUiState.Success)?.patients.orEmpty()
+            val matchingPatients = patients.filter { patient ->
+                searchQuery.isBlank() || listOfNotNull(
+                    patient.prenom,
+                    patient.nom,
+                    patient.telephone,
+                    patient.medecin
+                ).any { it.contains(searchQuery.trim(), ignoreCase = true) }
+            }
+
+            Text(
+                text = "Patients",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)
+            )
+            Text(
+                text = if (searchQuery.isBlank()) {
+                    "${patients.size} patient${if (patients.size == 1) "" else "s"}"
+                } else {
+                    "${matchingPatients.size} résultat${if (matchingPatients.size == 1) "" else "s"}"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
+            )
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                placeholder = { Text("Nom, téléphone ou médecin") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Effacer la recherche")
+                        }
+                    }
+                },
+                singleLine = true
+            )
+
             // Exercice 2 : filtre par statut (l'état du filtre est dans le ViewModel)
-            StatusFilterRow(selected = filter, onSelect = { viewModel.setFilter(it) })
+            StatusFilterRow(
+                selected = filter,
+                onSelect = { viewModel.setFilter(it) },
+                modifier = Modifier.padding(top = 4.dp)
+            )
 
             Box(
                 modifier = Modifier
@@ -117,7 +171,12 @@ fun PatientsScreen(
 
                     is PatientsUiState.Success ->
                         PatientList(
-                            patients = state.patients,
+                            patients = matchingPatients,
+                            emptyMessage = if (searchQuery.isBlank()) {
+                                "Aucun patient pour ce filtre"
+                            } else {
+                                "Aucun patient ne correspond à cette recherche"
+                            },
                             onDelete = { viewModel.deletePatient(it) },
                             onEdit = { editingId = it.id },
                             onShowConsultations = onShowConsultations
@@ -155,14 +214,18 @@ fun PatientsScreen(
 
 // Exercice 2 : trois FilterChip (Tous / Actif / Inactif)
 @Composable
-fun StatusFilterRow(selected: String?, onSelect: (String?) -> Unit) {
+fun StatusFilterRow(
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val options = listOf<Pair<String, String?>>(
         "Tous" to null,
         "Actif" to "Actif",
         "Inactif" to "Inactif"
     )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -194,10 +257,18 @@ fun PatientList(
     patients: List<Patient>,
     onDelete: (Patient) -> Unit,
     onEdit: (Patient) -> Unit,
-    onShowConsultations: (Patient) -> Unit
+    onShowConsultations: (Patient) -> Unit,
+    emptyMessage: String = "Aucun patient"
 ) {
     if (patients.isEmpty()) {
-        Text("Aucun patient", modifier = Modifier.padding(24.dp))
+        Text(
+            text = emptyMessage,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     } else {
         LazyColumn(
             // grand espace en bas : le bouton flottant ne cache pas le dernier patient
@@ -223,24 +294,77 @@ fun PatientCard(
     onShowConsultations: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isActive = patient.statut.equals("Actif", ignoreCase = true)
+    val initials = listOf(patient.prenom, patient.nom)
+        .mapNotNull { it.firstOrNull()?.uppercase() }
+        .joinToString("")
+        .ifBlank { "?" }
+
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Surface(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(44.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${patient.prenom} ${patient.nom}",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = listOfNotNull(
                         patient.age?.let { "$it ans" },
-                        patient.medecin,
-                        patient.statut
+                        patient.telephone
                     ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (!patient.medecin.isNullOrBlank()) {
+                    Text(
+                        text = "Dr ${patient.medecin}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    }
+                ) {
+                    Text(
+                        text = patient.statut,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        }
+                    )
+                }
             }
             // Exercice 3 : ouvre l'écran des consultations
             IconButton(onClick = onShowConsultations) {
